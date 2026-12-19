@@ -1,10 +1,12 @@
 # StudyCBT
 
-Markdown으로 정리한 4지선다 문제 파일을 올려서 바로 풀어보고, 오답만 따로 다시 풀 수 있는 로컬 웹앱입니다. 별도 빌드나 DB 없이 브라우저 `localStorage`만 사용합니다.
+Markdown으로 정리한 4지선다 문제 파일을 올려서 바로 풀어보고, 오답만 따로 다시 풀 수 있는 정적 웹앱입니다. 별도 빌드나 DB 없이 브라우저 `localStorage`만 사용합니다.
 
-## 실행
+## 접속 및 실행
 
-ES Modules와 `fetch`를 쓰기 때문에 로컬 서버로 열어야 합니다.
+- **GitHub Pages**: https://vvjiwan.github.io/StudyCBT/
+
+로컬에서 띄울 때는 ES Modules와 `fetch` 때문에 간단한 HTTP 서버가 필요합니다.
 
 ```bash
 python3 -m http.server 8000
@@ -12,6 +14,8 @@ python3 -m http.server 8000
 
 - 앱: `http://localhost:8000/`
 - 파서 테스트: `http://localhost:8000/tests/parser.test.html`
+
+업로드한 `.md` 파일과 풀이·오답 기록은 외부 서버로 전송되지 않고 현재 기기의 브라우저(`localStorage`)에만 저장됩니다. 기기 간 자동 동기화는 되지 않습니다.
 
 ## 기능
 
