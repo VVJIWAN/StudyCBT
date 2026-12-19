@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# Logs
+*.log
+
+# Editors
+.vscode/
+.idea/
+
+# Temp / cache
+*.tmp
+*.swp
+
+# Personal study notes (local only)
+samples/linux_master_2_1st_2027.md
+

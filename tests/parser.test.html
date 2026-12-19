@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StudyCBT Parser Tests</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 900px;
+      margin: 28px auto;
+      padding: 0 18px;
+      color: #182230;
+      background: #f8fafc;
+    }
+    h1 { margin: 0 0 8px; }
+    #summary {
+      padding: 12px 16px;
+      border-radius: 10px;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+    #summary.pass { background: #ecfdf3; color: #15803d; border: 1px solid #86efac; }
+    #summary.fail { background: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5; }
+    ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+    li {
+      background: #fff;
+      border: 1px solid #dde3ec;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 0.92rem;
+    }
+    li.pass { border-left: 4px solid #16a34a; }
+    li.fail { border-left: 4px solid #dc2626; background: #fef2f2; }
+    .detail { color: #5a6778; font-size: 0.85rem; margin-top: 4px; font-family: ui-monospace, Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <h1>StudyCBT Parser Unit Tests</h1>
+  <div id="summary">실행 중...</div>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import { parseExamMarkdown, renderInlineMarkdown, normalizeAnswer } from '../src/parser.js';
+
+    const resultsEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    let passed = 0;
+    let failed = 0;
+
+    function test(name, fn) {
+      const li = document.createElement('li');
+      try {
+        fn();
+        passed += 1;
+        li.className = 'pass';
+        li.textContent = `PASS — ${name}`;
+      } catch (err) {
+        failed += 1;
+        li.className = 'fail';
+        li.textContent = `FAIL — ${name}`;
+        const detail = document.createElement('div');
+        detail.className = 'detail';
+        detail.textContent = err?.message || String(err);
+        li.appendChild(detail);
+      }
+      resultsEl.appendChild(li);
+    }
+
+    function assert(condition, message) {
+      if (!condition) throw new Error(message);
+    }
+
+    function assertEqual(actual, expected, label = '') {
+      if (actual !== expected) {
+        throw new Error(`${label ? label + ': ' : ''}expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+      }
+    }
+
+    // 1. Public sample file verification
+    const sampleRes = await fetch('../samples/sample.md');
+    const sampleMd = await sampleRes.text();
+    const sampleParsed = parseExamMarkdown(sampleMd, 'sample');
+
+    test('샘플 파일: 총 5문항 정확히 파싱 (요약 메모 오탐 0건)', () => {
+      assertEqual(sampleParsed.questions.length, 5, 'question count');
+      assertEqual(sampleParsed.warnings.length, 0, 'warnings');
+    });
+
+    test('샘플 파일: 문항 번호 1..5 순서 일치', () => {
+      sampleParsed.questions.forEach((q, idx) => {
+        assertEqual(q.number, idx + 1, `index ${idx}`);
+      });
+    });
+
+    test('샘플 파일: 전 문항 선지 4개 / 정답 1..4 / 해설 존재', () => {
+      for (const q of sampleParsed.questions) {
+        assertEqual(q.choices.length, 4, `Q${q.number} choices length`);
+        assert(q.choices.every((c) => c.trim().length > 0), `Q${q.number} has empty choice`);
+        assert(q.answer >= 1 && q.answer <= 4, `Q${q.number} invalid answer: ${q.answer}`);
+        assert(q.explanation.trim().length > 0, `Q${q.number} missing explanation`);
+      }
+    });
+
+    test('샘플 파일: 줄바꿈/한줄 선지 및 정답 매칭 (Q1~Q5)', () => {
+      const byNum = new Map(sampleParsed.questions.map((q) => [q.number, q]));
+      assertEqual(byNum.get(1).answer, 2, 'Q1 answer');
+      assertEqual(byNum.get(2).answer, 3, 'Q2 answer');
+      assertEqual(byNum.get(2).choices[2], '404', 'Q2 inline choice 3');
+      assertEqual(byNum.get(3).answer, 3, 'Q3 answer');
+      assertEqual(byNum.get(4).answer, 3, 'Q4 answer');
+      assertEqual(byNum.get(5).answer, 1, 'Q5 answer');
+    });
+
+    test('샘플 파일: Q3 해설 <code>&#124;&#124;</code> 안전 렌더링', () => {
+      const q3 = sampleParsed.questions.find((q) => q.number === 3);
+      const rendered = renderInlineMarkdown(q3.explanation);
+      assert(rendered.includes('<code>||</code>'), `Expected <code>||</code> in: ${rendered}`);
+      assert(!rendered.includes('&#124;'), `Unexpected raw entity in: ${rendered}`);
+    });
+
+    // 2. Method B: Inline answer/explanation + YAML frontmatter
+    test('YAML Frontmatter + 인라인 정답/해설(방식 B) 파싱', () => {
+      const md = `---
+title: "SQLD 미니 모의고사"
+passScore: 70
+timeLimit: 15
+---
+
+# 무시될 제목
+
+**1. SELECT 문의 실행 순서로 알맞은 것은?**
+① FROM → WHERE → SELECT
+② SELECT → FROM → WHERE
+③ WHERE → SELECT → FROM
+④ GROUP BY → FROM → SELECT
+정답: ①
+해설: SQL은 FROM 절부터 먼저 평가합니다.
+
+**2. 기본키(PK)의 특징이 아닌 것은?**
+1) 유일성 보장
+2) 최소성 보장
+3) NULL 값 허용
+4) 자동 인덱스 생성
+정답: 3
+해설: 기본키는 NOT NULL 조건을 만족해야 합니다.
+`;
+      const parsed = parseExamMarkdown(md);
+      assertEqual(parsed.meta.title, 'SQLD 미니 모의고사', 'title');
+      assertEqual(parsed.meta.passScore, 70, 'passScore');
+      assertEqual(parsed.meta.timeLimit, 15, 'timeLimit');
+      assertEqual(parsed.questions.length, 2, 'count');
+      assertEqual(parsed.questions[0].answer, 1, 'Q1 answer');
+      assertEqual(parsed.questions[1].answer, 3, 'Q2 answer');
+      assert(parsed.questions[1].explanation.includes('NOT NULL'), 'Q2 explanation');
+    });
+
+    // 3. A. B. C. D. choice format
+    test('영문 선지(A. B. C. D.) 및 영문 정답 파싱', () => {
+      const md = `
+### 1. HTTP 상태 코드 404의 의미는?
+A. OK
+B. Unauthorized
+C. Not Found
+D. Internal Server Error
+Answer: C
+Explanation: 요청한 리소스를 찾을 수 없음을 의미합니다.
+`;
+      const parsed = parseExamMarkdown(md);
+      assertEqual(parsed.questions.length, 1, 'count');
+      assertEqual(parsed.questions[0].choices.length, 4, 'choices');
+      assertEqual(parsed.questions[0].choices[2], 'Not Found', 'choice C');
+      assertEqual(parsed.questions[0].answer, 3, 'answer C->3');
+    });
+
+    // 4. Fenced code block exclusion
+    test('펜스 코드 블록 내부 번호 목록 오탐 방지', () => {
+      const md = `# 테스트
+\`\`\`bash
+1. fake question
+① a ② b ③ c ④ d
+\`\`\`
+
+1. 실제 문제
+① 보기1 ② 보기2 ③ 보기3 ④ 보기4
+정답: ②
+`;
+      const parsed = parseExamMarkdown(md);
+      assertEqual(parsed.questions.length, 1, 'should ignore fenced code');
+      assertEqual(parsed.questions[0].prompt, '실제 문제', 'real prompt');
+      assertEqual(parsed.questions[0].answer, 2, 'real answer');
+    });
+
+    // 5. Inline Markdown & XSS escaping
+    test('XSS 이스케이프 및 코드 스팬 내 ** 보호', () => {
+      const out = renderInlineMarkdown('<script>alert(1)<\/script> `**keep**` **bold** <code><img src=x onerror=alert(1)></code>');
+      assert(!out.includes('<script>'), 'script tag must be escaped');
+      assert(out.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'escaped script');
+      assert(out.includes('<code>**keep**</code>'), 'code span must protect **');
+      assert(out.includes('<strong>bold</strong>'), 'bold must render');
+      assert(!out.includes('<img '), 'img inside code must be escaped');
+      assert(out.includes('<code>&lt;img src=x onerror=alert(1)&gt;</code>'), 'escaped img inside code');
+    });
+
+    // 6. Answer normalization
+    test('normalizeAnswer 다양한 형식 정규화', () => {
+      assertEqual(normalizeAnswer('**④**'), 4);
+      assertEqual(normalizeAnswer('①'), 1);
+      assertEqual(normalizeAnswer('2번'), 2);
+      assertEqual(normalizeAnswer('3번 '), 3);
+      assertEqual(normalizeAnswer('3번.'), 3);
+      assertEqual(normalizeAnswer('④ (①과 혼동 주의)'), 4);
+      assertEqual(normalizeAnswer('(D)'), 4);
+      assertEqual(normalizeAnswer('b'), 2);
+      assertEqual(normalizeAnswer('5'), null);
+    });
+
+    // 7. Regression tests from independent audit
+    test('회귀: 절 번호 제목(### 1.3, **1.3**) 오탐 방지', () => {
+      const md = `
+### 1.3 오픈소스 라이선스
+> 설명: ① 가 ② 나 ③ 다 ④ 라
+
+**1.3 다른 소제목**
+① a ② b ③ c ④ d
+
+**1. 실제 문제**
+① 1번 ② 2번 ③ 3번 ④ 4번
+정답: ②
+`;
+      const parsed = parseExamMarkdown(md);
+      assertEqual(parsed.questions.length, 1, 'only real Q1');
+      assertEqual(parsed.questions[0].prompt, '실제 문제');
+    });
+
+    test('회귀: 문항 본문 내 코드 블록 및 번호 목록 유지', () => {
+      const md = `
+**1. 다음 코드의 출력은?**
+\`\`\`bash
+echo hi
+\`\`\`
+① hi ② bye ③ err ④ none
+정답: ①
+
+**2. 다음 중 옳은 것은?**
+1. 첫 번째 조건
+2. 두 번째 조건
+① 1번만 ② 2번만 ③ 둘 다 ④ 없음
+정답: ③
+`;
+      const parsed = parseExamMarkdown(md);
+      assertEqual(parsed.questions.length, 2, '2 questions kept');
+      assert(parsed.questions[0].prompt.includes('echo hi'), 'code kept in Q1 prompt');
+      assertEqual(parsed.questions[1].number, 2, 'Q2 number preserved');
+      assert(parsed.questions[1].prompt.includes('첫 번째 조건'), 'list kept in Q2 prompt');
+    });
+
+    test('회귀: 4-백틱 중첩 펜스 및 한 줄 펜스 처리', () => {
+      const md = `
+\`\`\`\`markdown
+\`\`\`bash
+1. fake inside fence
+① a ② b ③ c ④ d
+\`\`\`
+\`\`\`\`
+
+\`\`\`echo\`\`\`
+
+**1. 진짜 문항**
+① 가 ② 나 ③ 다 ④ 라
+정답: ①
+`;
+      const parsed = parseExamMarkdown(md);
+      assertEqual(parsed.questions.length, 1, 'nested/inline fence safe');
+      assertEqual(parsed.questions[0].prompt, '진짜 문항');
+    });
+
+    test('회귀: 본문 내 Class A. 오탐 방지 & **해설:** 볼드 콜론 처리', () => {
+      const md = `
+**1. IP 주소 문제**
+Class A. 기본 서브넷 마스크는?
+A. 255.0.0.0
+B. 255.255.0.0
+C. 255.255.255.0
+D. 255.255.255.255
+**정답:** A
+**해설:** A 클래스는 /8 입니다.
+`;
+      const parsed = parseExamMarkdown(md);
+      assertEqual(parsed.questions.length, 1);
+      assertEqual(parsed.questions[0].choices[0], '255.0.0.0', 'A choice');
+      assertEqual(parsed.questions[0].answer, 1);
+      assertEqual(parsed.questions[0].explanation, 'A 클래스는 /8 입니다.');
+    });
+
+    test('회귀: **1.** 스타일, 백틱 안의 <code>, 단일 대시 표, timeLimit 0.4', () => {
+      const md = `---
+timeLimit: 0.4
+---
+
+**1.** 다음 중 **옳은 것**은?
+① 가 ② 나 ③ 다 ④ 라
+
+| 번호 | 정답 | 해설 |
+| - | - | - |
+| 1 | ② | 단일 대시 표 지원 |
+`;
+      const parsed = parseExamMarkdown(md);
+      assertEqual(parsed.meta.timeLimit, 1, 'timeLimit rounded up to min 1');
+      assertEqual(parsed.questions.length, 1);
+      assertEqual(parsed.questions[0].prompt, '다음 중 **옳은 것**은?');
+      assertEqual(parsed.questions[0].answer, 2);
+      assertEqual(parsed.questions[0].explanation, '단일 대시 표 지원');
+
+      const nested = renderInlineMarkdown('`<code>foo</code>`');
+      assert(!nested.includes('\uE000'), 'no raw token leakage');
+      assert(nested.includes('&lt;code&gt;foo&lt;/code&gt;'), 'literal code tag escaped');
+    });
+
+    summaryEl.className = failed === 0 ? 'pass' : 'fail';
+    summaryEl.textContent = `테스트 결과: 총 ${passed + failed}건 중 ${passed}건 통과, ${failed}건 실패`;
+    document.title = `[${failed === 0 ? 'PASS' : 'FAIL'}] StudyCBT Parser Tests (${passed}/${passed + failed})`;
+  </script>
+</body>
+</html>
