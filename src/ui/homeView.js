@@ -18,7 +18,7 @@ import {
 
 const SAMPLE_URL = './samples/sample.md';
 
-const AI_PROMPT_TEMPLATE = `아래 자료를 바탕으로 StudyCBT 웹앱에 바로 업로드할 수 있는 4지선다 객관식 문제집을 Markdown(.md)으로 만들어줘.
+const AI_PROMPT_TEMPLATE = `아래 자료 또는 주제를 바탕으로 StudyCBT 웹앱에 바로 업로드할 수 있는 4지선다 객관식 문제집을 Markdown(.md)으로 만들어줘.
 
 [출력 규칙]
 1. 파일 맨 위에 YAML frontmatter를 작성해줘:
@@ -44,8 +44,9 @@ timeLimit: 30
 - 설명 인사말 없이 완성된 Markdown 코드 블록 하나만 출력해줘.
 - 문항 수: 20문항 (원하는 수로 변경)
 
-[참고 자료]
-(여기에 PDF를 첨부하거나 요약 노트를 붙여넣으세요)`;
+[참고 자료 또는 원하는 주제]
+- 자료가 있을 때: PDF를 첨부하거나 요약 노트를 붙여넣으세요.
+- 자료가 없을 때: "주제: 리눅스마스터 2급 1차, 난이도: 보통, 20문항"처럼 적으세요.`;
 
 let loadErrorMessage = '';
 let backupNotice = null;
@@ -166,7 +167,7 @@ export function renderHomeView(container, state) {
         <summary>ChatGPT·Gemini·Claude로 문제집 만들기 (입력 양식)</summary>
         <div class="prompt-helper-body">
           <div class="toolbar-row" style="margin-bottom:8px;">
-            <span class="prompt-helper-desc">아래 양식을 복사해 쓰는 AI 채팅창에 자료(PDF·노트)와 함께 붙여넣고, 받은 내용을 <code>.md</code> 파일로 저장해 올리면 됩니다.</span>
+            <span class="prompt-helper-desc">아래 양식을 복사해 쓰는 AI 채팅창에 자료(PDF·노트)를 첨부하거나 원하는 주제를 적어 붙여넣고, 받은 내용을 <code>.md</code> 파일로 저장해 올리면 됩니다.</span>
             <button id="btn-copy-prompt" type="button" class="btn btn-sm btn-primary">프롬프트 복사</button>
           </div>
           <pre id="ai-prompt-text" class="prompt-box">${escapeAttr(AI_PROMPT_TEMPLATE)}</pre>
