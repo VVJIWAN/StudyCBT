@@ -18,6 +18,35 @@ import {
 
 const SAMPLE_URL = './samples/sample.md';
 
+const AI_PROMPT_TEMPLATE = `아래 자료를 바탕으로 StudyCBT 웹앱에 바로 업로드할 수 있는 4지선다 객관식 문제집을 Markdown(.md)으로 만들어줘.
+
+[출력 규칙]
+1. 파일 맨 위에 YAML frontmatter를 작성해줘:
+---
+title: "과목명 / 모의고사 제목"
+passScore: 60
+timeLimit: 30
+---
+2. 각 문항은 "**1. 질문 내용**" 형식으로 번호를 1부터 중복 없이 매겨줘. (마침표 뒤 공백 필수)
+3. 선지는 반드시 ① ② ③ ④ 4개로 작성해줘. (줄바꿈 또는 한 줄 나열)
+4. 문항 목록이 끝난 뒤 아래 형식의 정답·해설 표를 붙여줘:
+---
+
+### 정답 및 해설
+
+| 번호 | 정답 | 해설 |
+| :---: | :---: | :--- |
+| 1 | ② | 핵심 해설 내용 |
+
+5. 주의사항:
+- 정답표 해설 안에 파이프(|) 문자가 필요하면 <code>&#124;&#124;</code> 또는 \\| 로 이스케이프해줘.
+- 코드·명령어는 백틱(\`...\`)이나 코드 블록으로 감싸줘.
+- 설명 인사말 없이 완성된 Markdown 코드 블록 하나만 출력해줘.
+- 문항 수: 20문항 (원하는 수로 변경)
+
+[참고 자료]
+(여기에 PDF를 첨부하거나 요약 노트를 붙여넣으세요)`;
+
 let loadErrorMessage = '';
 let backupNotice = null;
 let loadRequestSeq = 0;
@@ -133,6 +162,16 @@ export function renderHomeView(container, state) {
           ? `<div class="alert alert-danger" role="alert">${escapeAttr(loadErrorMessage)}</div>`
           : ''
       }
+      <details class="prompt-helper">
+        <summary>ChatGPT·Gemini·Claude로 문제집 만들기 (입력 양식)</summary>
+        <div class="prompt-helper-body">
+          <div class="toolbar-row" style="margin-bottom:8px;">
+            <span class="prompt-helper-desc">아래 양식을 복사해 쓰는 AI 채팅창에 자료(PDF·노트)와 함께 붙여넣고, 받은 내용을 <code>.md</code> 파일로 저장해 올리면 됩니다.</span>
+            <button id="btn-copy-prompt" type="button" class="btn btn-sm btn-primary">프롬프트 복사</button>
+          </div>
+          <pre id="ai-prompt-text" class="prompt-box">${escapeAttr(AI_PROMPT_TEMPLATE)}</pre>
+        </div>
+      </details>
     </section>
   `;
 
@@ -352,6 +391,42 @@ export function renderHomeView(container, state) {
   });
 
   sampleBtn?.addEventListener('click', () => loadDefaultSample(rerender));
+
+  const copyPromptBtn = container.querySelector('#btn-copy-prompt');
+  copyPromptBtn?.addEventListener('click', async () => {
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(AI_PROMPT_TEMPLATE);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied) {
+      const temp = document.createElement('textarea');
+      temp.value = AI_PROMPT_TEMPLATE;
+      temp.setAttribute('readonly', '');
+      temp.style.position = 'fixed';
+      temp.style.opacity = '0';
+      document.body.appendChild(temp);
+      temp.select();
+      try {
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      }
+      temp.remove();
+    }
+
+    copyPromptBtn.textContent = copied ? '복사됨!' : '복사 실패 (직접 선택)';
+    window.setTimeout(() => {
+      if (copyPromptBtn.isConnected) {
+        copyPromptBtn.textContent = '프롬프트 복사';
+      }
+    }, 1800);
+  });
 
   if (dropzone) {
     ['dragenter', 'dragover'].forEach((evtName) => {

@@ -298,6 +298,53 @@ input {
   justify-content: center;
 }
 
+.prompt-helper {
+  margin-top: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+
+.prompt-helper > summary {
+  padding: 11px 14px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.prompt-helper[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.prompt-helper-body {
+  padding: 12px 14px 14px;
+}
+
+.prompt-helper-desc {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  flex: 1;
+  min-width: 220px;
+}
+
+.prompt-box {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow: auto;
+}
+
 .loaded-summary {
   display: flex;
   flex-wrap: wrap;
