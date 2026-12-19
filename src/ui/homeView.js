@@ -2,8 +2,10 @@ import { parseExamMarkdown } from '../parser.js';
 import {
   cacheExamMarkdown,
   deleteExamHistory,
+  exportStoreJson,
   getCachedMarkdown,
   getExamRecord,
+  importStoreJson,
   listExamRecords,
 } from '../storage.js';
 import {
@@ -17,6 +19,7 @@ import {
 const SAMPLE_URL = './samples/sample.md';
 
 let loadErrorMessage = '';
+let backupNotice = null;
 let loadRequestSeq = 0;
 
 function escapeAttr(value) {
@@ -306,7 +309,30 @@ export function renderHomeView(container, state) {
 
   const historyCardHtml = `
     <section class="card">
-      <h2 class="card-title">저장된 응시 기록 · 오답노트</h2>
+      <div class="toolbar-row" style="margin-bottom:12px;">
+        <h2 class="card-title" style="margin:0;">저장된 응시 기록 · 오답노트</h2>
+        <div class="toolbar-group">
+          <button
+            id="btn-export-backup"
+            type="button"
+            class="btn btn-sm"
+            ${records.length === 0 ? 'disabled' : ''}
+          >
+            백업 (.json)
+          </button>
+          <label class="btn btn-sm" for="backup-file-input">복원 (.json)</label>
+          <input id="backup-file-input" class="sr-only" type="file" accept=".json,application/json">
+        </div>
+      </div>
+      ${
+        backupNotice
+          ? `<div class="alert ${
+              backupNotice.type === 'danger' ? 'alert-danger' : 'alert-info'
+            }" role="status" style="margin-top:0;margin-bottom:12px;">${escapeAttr(
+              backupNotice.text
+            )}</div>`
+          : ''
+      }
       ${historyItemsHtml}
     </section>
   `;
@@ -392,6 +418,51 @@ export function renderHomeView(container, state) {
         useTimer: false,
       });
     }
+  });
+
+  container.querySelector('#btn-export-backup')?.addEventListener('click', () => {
+    const jsonText = exportStoreJson();
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `studycbt-backup-${dateStamp}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    backupNotice = { type: 'info', text: `백업 파일(${link.download})을 다운로드했습니다.` };
+    rerender();
+  });
+
+  const backupFileInput = container.querySelector('#backup-file-input');
+  backupFileInput?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    backupFileInput.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (getState().view !== 'home') return;
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      const result = importStoreJson(content);
+      if (result.ok) {
+        backupNotice = {
+          type: 'info',
+          text: `백업에서 과목 ${result.count}개의 기록을 복원(병합)했습니다.`,
+        };
+      } else {
+        backupNotice = { type: 'danger', text: result.error };
+      }
+      rerender();
+    };
+    reader.onerror = () => {
+      if (getState().view !== 'home') return;
+      backupNotice = { type: 'danger', text: '백업 파일을 읽는 중 오류가 발생했습니다.' };
+      rerender();
+    };
+    reader.readAsText(file, 'utf-8');
   });
 
   container.querySelectorAll('[data-action]').forEach((btn) => {

@@ -200,3 +200,190 @@ export function getCachedMarkdown(examId) {
   const entry = getExamRecord(examId);
   return entry?.cachedMarkdown ?? null;
 }
+
+const VALID_EXAM_ID_RE = /^cbt_[0-9a-f]{8}$/;
+
+function parseTimestamp(isoString) {
+  const ts = Date.parse(isoString || '');
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+function sanitizeAttempt(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : null;
+  const dateTs = parseTimestamp(raw.date);
+  if (!id || dateTs === 0) return null;
+
+  const totalCount = Number.isFinite(Number(raw.totalCount))
+    ? Math.max(0, Math.round(Number(raw.totalCount)))
+    : 0;
+  const correctCount = Number.isFinite(Number(raw.correctCount))
+    ? Math.max(0, Math.round(Number(raw.correctCount)))
+    : 0;
+  const score = Number.isFinite(Number(raw.score))
+    ? Math.max(0, Math.min(100, Math.round(Number(raw.score))))
+    : 0;
+  const passScore = Number.isFinite(Number(raw.passScore))
+    ? Math.max(0, Math.min(100, Number(raw.passScore)))
+    : 60;
+  const elapsedSeconds = Number.isFinite(Number(raw.elapsedSeconds))
+    ? Math.max(0, Math.round(Number(raw.elapsedSeconds)))
+    : 0;
+  const resolvedCount = Number.isFinite(Number(raw.resolvedCount))
+    ? Math.max(0, Math.round(Number(raw.resolvedCount)))
+    : 0;
+
+  return {
+    id,
+    date: new Date(dateTs).toISOString(),
+    mode: raw.mode === 'wrong' ? 'wrong' : 'full',
+    score,
+    correctCount,
+    totalCount,
+    passed: Boolean(raw.passed),
+    passScore,
+    elapsedSeconds,
+    resolvedCount,
+  };
+}
+
+function sanitizeExamEntry(examId, raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+
+  const title =
+    typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : '모의고사';
+  const totalQuestions = Number.isFinite(Number(raw.totalQuestions))
+    ? Math.max(0, Math.round(Number(raw.totalQuestions)))
+    : 0;
+
+  const wrongSet = new Set();
+  if (Array.isArray(raw.wrongNumbers)) {
+    for (const n of raw.wrongNumbers) {
+      if (typeof n === 'number' && Number.isInteger(n) && n > 0) {
+        wrongSet.add(n);
+      }
+    }
+  }
+
+  const attemptsById = new Map();
+  if (Array.isArray(raw.attempts)) {
+    for (const item of raw.attempts) {
+      const clean = sanitizeAttempt(item);
+      if (clean && !attemptsById.has(clean.id)) {
+        attemptsById.set(clean.id, clean);
+      }
+    }
+  }
+  const attempts = Array.from(attemptsById.values())
+    .sort((a, b) => parseTimestamp(b.date) - parseTimestamp(a.date))
+    .slice(0, MAX_ATTEMPTS_PER_EXAM);
+
+  const cachedMarkdown =
+    typeof raw.cachedMarkdown === 'string' &&
+    raw.cachedMarkdown.length * 2 <= MAX_CACHED_MARKDOWN_BYTES
+      ? raw.cachedMarkdown
+      : null;
+
+  const updatedTs = parseTimestamp(raw.updatedAt);
+  const fallbackTs = attempts[0] ? parseTimestamp(attempts[0].date) : Date.now();
+
+  return {
+    id: examId,
+    title,
+    totalQuestions,
+    wrongNumbers: Array.from(wrongSet).sort((a, b) => a - b),
+    attempts,
+    cachedMarkdown,
+    updatedAt: new Date(updatedTs || fallbackTs).toISOString(),
+  };
+}
+
+export function exportStoreJson() {
+  const store = loadStore();
+  return JSON.stringify(
+    {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      exams: store.exams,
+    },
+    null,
+    2
+  );
+}
+
+export function importStoreJson(jsonText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(jsonText ?? ''));
+  } catch {
+    return { ok: false, error: '올바른 JSON 파일이 아닙니다.' };
+  }
+
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !parsed.exams ||
+    typeof parsed.exams !== 'object' ||
+    Array.isArray(parsed.exams)
+  ) {
+    return { ok: false, error: 'StudyCBT 백업 형식이 아닙니다.' };
+  }
+
+  const store = loadStore();
+  let importedCount = 0;
+
+  for (const [examId, rawEntry] of Object.entries(parsed.exams)) {
+    if (!VALID_EXAM_ID_RE.test(examId)) continue;
+    const incoming = sanitizeExamEntry(examId, rawEntry);
+    if (!incoming) continue;
+
+    const existing = store.exams[examId];
+    if (!existing) {
+      store.exams[examId] = incoming;
+      importedCount += 1;
+      continue;
+    }
+
+    const attemptMap = new Map();
+    for (const a of existing.attempts || []) {
+      const clean = sanitizeAttempt(a);
+      if (clean && !attemptMap.has(clean.id)) attemptMap.set(clean.id, clean);
+    }
+    for (const a of incoming.attempts) {
+      if (!attemptMap.has(a.id)) attemptMap.set(a.id, a);
+    }
+    const mergedAttempts = Array.from(attemptMap.values())
+      .sort((a, b) => parseTimestamp(b.date) - parseTimestamp(a.date))
+      .slice(0, MAX_ATTEMPTS_PER_EXAM);
+
+    const existingIsNewer =
+      parseTimestamp(existing.updatedAt) > parseTimestamp(incoming.updatedAt);
+
+    store.exams[examId] = {
+      id: examId,
+      title: existingIsNewer ? existing.title || incoming.title : incoming.title,
+      totalQuestions: Math.max(existing.totalQuestions || 0, incoming.totalQuestions || 0),
+      wrongNumbers: existingIsNewer ? existing.wrongNumbers || [] : incoming.wrongNumbers,
+      attempts: mergedAttempts,
+      cachedMarkdown: existingIsNewer
+        ? existing.cachedMarkdown ?? incoming.cachedMarkdown
+        : incoming.cachedMarkdown ?? existing.cachedMarkdown,
+      updatedAt: existingIsNewer ? existing.updatedAt : incoming.updatedAt,
+    };
+    importedCount += 1;
+  }
+
+  if (importedCount === 0) {
+    return { ok: false, error: '가져올 수 있는 유효한 기록이 없습니다.' };
+  }
+
+  const saved = saveStore(store);
+  if (!saved) {
+    return {
+      ok: false,
+      error: '브라우저 저장소(localStorage) 한도 초과로 복원하지 못했습니다.',
+    };
+  }
+
+  return { ok: true, count: importedCount };
+}
